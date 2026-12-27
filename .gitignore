@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+functions/lib/
+
+# Builds & caches
+dist/
+build/
+.firebase/
+.vite/
+*.tsbuildinfo
+
+# Secrets & env
+.env
+.env.*
+!.env.example
+*.pem
+serviceAccountKey*.json
+
+# OS & logs
+.DS_Store
+*.log
+npm-debug.log*
+
+# Règles contenant la liste blanche d'e-mails admins & résultats de tests
+firestore.rules
+test-results/

@@ -1,0 +1,876 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Database: heures-sup-db (Firestore Enterprise Edition)
+    // Project: heures-sup-bce94
+    //
+    // Collection: overtimeRequests/{requestId}
+    // Document ID: auto-generated Firestore ID
+    // Required fields (22) + optional fields (3: engagement, noShow, archive):
+    //   - refCode: string (required, immutable, size 1..16) - human reference e.g. HS-4K9P
+    //   - nom: string (required, size 2..60) - employee last name
+    //   - prenom: string (required, size 2..60) - employee first name
+    //   - employeeKey: string (required, size 3..130) - normalized lowercase name key
+    //   - corpsMetier: string (required, immutable, enum: 'AS' | 'IDE' | 'AES' | 'AMP' | 'Educateur' | 'Autre')
+    //   - origin: string (required, immutable, enum: 'admin_offer' | 'employee_request' legacy)
+    //   - offerId: string or null (required, immutable, size 1..128 for admin_offer, null for legacy)
+    //   - service: string (required, size 0..60) - department/team name
+    //   - motif: string (required, size 3..520 for admin_offer, 3..350 for legacy employee_request)
+    //   - plannedDate: string (required, YYYY-MM-DD, size 10)
+    //   - plannedStartTime: string (required, HH:MM, size 5)
+    //   - plannedEndTime: string (required, HH:MM, size 5)
+    //   - plannedCrossesMidnight: bool (required)
+    //   - plannedDurationMinutes: number (required, > 0 && <= 1080)
+    //   - plannedDurationHours: number (required, > 0 && <= 18)
+    //   - monthKey: string (required, YYYY-MM, size 7)
+    //   - status: string (required, enum: 'pending_prevalidation' | 'pre_approved' | 'rejected' | 'employee_confirmed' | 'admin_pre_revalidated' | 'validated_for_octime' | 'no_show')
+    //   - preValidation: map (required, exact keys: status, decidedAt, adminEmail, comment)
+    //   - employeeRevalidation: map (required, exact keys: confirmed, confirmedAt, actualDate, actualStartTime, actualEndTime, actualCrossesMidnight, actualDurationMinutes, actualDurationHours, comment)
+    //   - adminRevalidation: map (required, exact keys: confirmed, confirmedAt, adminEmail, finalDurationMinutes, finalDurationHours, comment)
+    //   - engagement: map or null (optional, exact keys: status, deadlineAt, signedAt, signerName, signatureData, acceptedTerms)
+    //   - noShow: map or null (optional, exact keys: reported, reportedAt, reportedByEmail, reason, excused, excusedAt, excusedByEmail)
+    //   - archive: map or null (optional, keys: archived, archivedAt, archivedByEmail)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create and update)
+    //
+    // Collection: overtimeOffers/{offerId}
+    // Document ID: auto-generated Firestore ID
+    // Fields (17 required + 2 optional: targetCorps, archived):
+    //   - refCode: string (required, immutable, size 1..16) - human reference e.g. OF-4K9P
+    //   - title: string (required, size 3..90) - mission headline
+    //   - corpsMetier: string (required, enum: 'AS' | 'IDE' | 'AS_IDE' | 'AES' | 'AMP' | 'Educateur' | 'Multi' | 'Tous')
+    //   - targetCorps: list (optional, size 1..5, items in ['AS', 'IDE', 'AES', 'AMP', 'Educateur'])
+    //   - service: string (required, size 0..60) - department/team name
+    //   - description: string (required, size 0..350) - instructions/details
+    //   - date: string (required, YYYY-MM-DD, size 10)
+    //   - startTime: string (required, HH:MM, size 5)
+    //   - endTime: string (required, HH:MM, size 5)
+    //   - crossesMidnight: bool (required)
+    //   - durationMinutes: int (required, 1..1080)
+    //   - durationHours: number (required, > 0 && <= 18)
+    //   - spotsCount: int (required, 1..20)
+    //   - filledCount: int (required, 0..spotsCount, == 0 on create)
+    //   - status: string (required, enum: 'open' | 'filled' | 'closed', == 'open' on create)
+    //   - archived: bool (optional)
+    //   - createdByEmail: string (required, immutable, size 1..120)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create and update)
+    //
+    // Collection: offerApplications/{applicationId}
+    // Document ID: auto-generated Firestore ID
+    // Fields (13 exact keys):
+    //   - offerId: string (required, immutable, size 1..128, single doc segment)
+    //   - offerRefCode: string (required, immutable, size 1..16)
+    //   - nom: string (required, immutable, size 2..60)
+    //   - prenom: string (required, immutable, size 2..60)
+    //   - employeeKey: string (required, immutable, size 3..130)
+    //   - corpsMetier: string (required, immutable, enum: 'AS' | 'IDE' | 'AES' | 'AMP' | 'Educateur')
+    //   - service: string (required, immutable, size 0..60)
+    //   - comment: string (required, immutable, size 0..240)
+    //   - status: string (required, enum: 'pending' | 'accepted' | 'rejected', == 'pending' on create)
+    //   - createdRequestId: string or null (required, null on pending/rejected, size 1..128 on accepted)
+    //   - decidedByEmail: string or null (required, null on pending, size 1..120 on accepted/rejected)
+    //   - decidedAt: timestamp or null (required, null on pending, timestamp == request.time on decision)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //
+    // Collection: notifications/{notificationId}
+    // Document ID: auto-generated Firestore ID
+    // Fields (11 exact keys):
+    //   - recipientRole: string (required, enum: 'admin' | 'employee')
+    //   - targetRequestId: string (required, size 1..128)
+    //   - targetRefCode: string (required, size 1..16)
+    //   - employeeKey: string (required, size 1..130)
+    //   - employeeDisplayName: string (required, size 1..130)
+    //   - eventType: string (required, enum: 'NEW_REQUEST' | 'REQUEST_PREAPPROVED' | 'REQUEST_REJECTED' | 'EMPLOYEE_CONFIRMED' | 'ADMIN_REVALIDATED' | 'NEW_OFFER_PUBLISHED' | 'NEW_CANDIDACY' | 'CANDIDACY_ACCEPTED' | 'CANDIDACY_REJECTED' | 'ENGAGEMENT_SIGNED' | 'ENGAGEMENT_EXPIRED' | 'NO_SHOW_REPORTED')
+    //   - title: string (required, size 1..160)
+    //   - message: string (required, size 1..400)
+    //   - isRead: bool (required)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - readAt: timestamp or null (required, null when isRead == false, timestamp when isRead == true)
+    //
+    // Collection: settings/{settingId}
+    // Document ID: 'offerRules' (single global configuration document)
+    // Fields (8 exact keys):
+    //   - maxSlotsPerMonth: int (required, >= 1 && <= 31)
+    //   - weeklyMaxTotalHours: number (required, >= 20 && <= 80)
+    //   - monthlyMaxOvertimeHours: number (required, >= 0 && <= 200)
+    //   - engagementDeadlineHours: number (required, >= 0.5 && <= 48)
+    //   - maxNoShowsBeforeBlock: int (required, >= 1 && <= 20)
+    //   - emailWebhookUrl: string (required, size 0..500)
+    //   - updatedByEmail: string (required, size 1..120)
+    //   - updatedAt: timestamp (required, == request.time on create and update)
+    //
+    // Collection: planningConfig/{docId}
+    // Document ID: 'rotation2027'
+    // Fields (5 exact keys):
+    //   - anchorMondayIso: string (required, YYYY-MM-DD, size 10)
+    //   - shifts: map (required, size <= 50)
+    //   - rotations: list (required, size <= 100)
+    //   - updatedByEmail: string (required, size 1..120)
+    //   - updatedAt: timestamp (required, == request.time on create and update)
+    //
+    // Collection: staffDirectory/{staffId}
+    // Document ID: normalized employee key slug or existing staff ID
+    // Fields (14 exact keys):
+    //   - employeeKey: string (required, size 3..130)
+    //   - nom: string (required, size 2..80)
+    //   - prenom: string (required, size 2..80)
+    //   - email: string (required, size 0..160)
+    //   - corpsMetier: string (required, enum: 'AS' | 'IDE' | 'AES' | 'AMP' | 'Educateur' | 'Autre')
+    //   - fonctionRaw: string (required, size 0..120)
+    //   - service: string (required, size 0..80)
+    //   - rotationLineId: string or null (required, size 1..60 when non-null)
+    //   - pauseGroup: string or null (required, enum: 'A' | 'B' when non-null)
+    //   - active: bool (required)
+    //   - note: string (required, size 0..500)
+    //   - createdAt: timestamp (required)
+    //   - updatedAt: timestamp (required, == request.time on create and update)
+    //   - updatedByEmail: string (required, size 1..120)
+    //
+    // Collection: mail/{mailId}
+    // Document ID: auto-generated Firestore ID
+    // Fields (6 exact keys):
+    //   - to: list (required, size 1..50, string email entries)
+    //   - message: map (required, exact keys: subject, text, html)
+    //   - eventType: string (required, size 1..60)
+    //   - targetRefCode: string (required, size 1..40)
+    //   - deliveryState: string (required, enum: 'QUEUED' | 'SENT_WEBHOOK' | 'SUCCESS' | 'ERROR')
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Admin identity derived strictly from Firebase Auth token email.
+    // email_verified is intentionally not required because the owner uses
+    // Firebase Auth Email/Password with no public signup UI.
+    function isAdmin() {
+      return isAuthenticated() &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() in [
+               'admin1@etablissement.exemple',
+               'admin3@etablissement.exemple',
+               'admin4@etablissement.exemple',
+               'admin5@etablissement.exemple',
+               'admin6@etablissement.exemple',
+               'admin7@etablissement.exemple',
+               'admin8@etablissement.exemple',
+               'admin2@etablissement.exemple'
+             ];
+    }
+
+    function hasExactKeys(mapData, allowedKeys) {
+      return mapData is map &&
+             mapData.keys().hasAll(allowedKeys) &&
+             mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    function isValidIsoDate(dateStr) {
+      return dateStr is string &&
+             dateStr.size() == 10 &&
+             dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidTimeHHMM(timeStr) {
+      return timeStr is string &&
+             timeStr.size() == 5 &&
+             timeStr.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidDurationMinutes(val) {
+      return val is number && val > 0 && val <= 1080;
+    }
+
+    function isValidDurationHours(val) {
+      return val is number && val > 0 && val <= 18;
+    }
+
+    // ===============================================================
+    // Domain Validators: overtimeRequests
+    // ===============================================================
+
+    function isConsistentOvertimeStatus(data) {
+      return (data.preValidation.status == 'rejected' &&
+              data.status == 'rejected') ||
+             (data.preValidation.status == 'pending' &&
+              data.status == 'pending_prevalidation') ||
+             (data.preValidation.status == 'approved' &&
+              data.status in [
+                'pre_approved',
+                'employee_confirmed',
+                'admin_pre_revalidated',
+                'validated_for_octime'
+              ]) ||
+             (data.status == 'no_show' &&
+              data.keys().hasAll(['noShow']) &&
+              data.noShow is map &&
+              data.noShow.reported == true);
+    }
+
+    function isValidOvertimeRequest(data) {
+      return data is map &&
+             data.size() >= 22 &&
+             data.size() <= 25 &&
+             data.keys().hasAll([
+               'refCode',
+               'nom',
+               'prenom',
+               'employeeKey',
+               'corpsMetier',
+               'origin',
+               'offerId',
+               'service',
+               'motif',
+               'plannedDate',
+               'plannedStartTime',
+               'plannedEndTime',
+               'plannedCrossesMidnight',
+               'plannedDurationMinutes',
+               'plannedDurationHours',
+               'monthKey',
+               'status',
+               'preValidation',
+               'employeeRevalidation',
+               'adminRevalidation',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidString(data.refCode, 1, 16) &&
+             isValidString(data.nom, 2, 60) &&
+             isValidString(data.prenom, 2, 60) &&
+             isValidString(data.employeeKey, 3, 130) &&
+             data.corpsMetier in ['AS', 'IDE', 'AES', 'AMP', 'Educateur', 'Autre'] &&
+             data.origin in ['employee_request', 'admin_offer'] &&
+             (data.offerId == null || isValidString(data.offerId, 1, 128)) &&
+             isValidString(data['service'], 0, 60) &&
+             isValidString(data.motif, 3, 520) &&
+             isValidString(data.plannedDate, 10, 10) &&
+             isValidString(data.plannedStartTime, 5, 5) &&
+             isValidString(data.plannedEndTime, 5, 5) &&
+             data.plannedCrossesMidnight is bool &&
+             isValidDurationMinutes(data.plannedDurationMinutes) &&
+             isValidDurationHours(data.plannedDurationHours) &&
+             isValidString(data.monthKey, 7, 7) &&
+             data.status in [
+               'pending_prevalidation',
+               'pre_approved',
+               'rejected',
+               'employee_confirmed',
+               'admin_pre_revalidated',
+               'validated_for_octime',
+               'no_show'
+             ] &&
+             data.preValidation is map &&
+             data.preValidation.status in ['pending', 'approved', 'rejected'] &&
+             data.employeeRevalidation is map &&
+             data.employeeRevalidation.confirmed is bool &&
+             data.adminRevalidation is map &&
+             data.adminRevalidation.confirmed is bool &&
+             (!data.keys().hasAll(['engagement']) || data.engagement == null || (
+               data.engagement is map &&
+               data.engagement.status in ['pending_signature', 'signed', 'expired'] &&
+               data.engagement.acceptedTerms is bool &&
+               isValidString(data.engagement.signerName, 0, 130) &&
+               isValidString(data.engagement.signatureData, 0, 24500)
+             )) &&
+             (!data.keys().hasAll(['noShow']) || data.noShow == null || (
+               data.noShow is map &&
+               data.noShow.reported is bool &&
+               data.noShow.excused is bool &&
+               isValidString(data.noShow.reason, 0, 500)
+             )) &&
+             (!data.keys().hasAll(['archive']) || data.archive == null || (
+               data.archive is map &&
+               data.archive.archived is bool &&
+               (data.archive.archivedAt == null || data.archive.archivedAt is timestamp) &&
+               (data.archive.archivedByEmail == null || isValidString(data.archive.archivedByEmail, 1, 120))
+             )) &&
+             isConsistentOvertimeStatus(data) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isInitialOfferAcceptedOvertimeRequest(data) {
+      return data.origin == 'admin_offer' &&
+             isValidString(data.offerId, 1, 128) &&
+             data.corpsMetier in ['AS', 'IDE', 'AES', 'AMP', 'Educateur'] &&
+             data.status == 'pre_approved' &&
+             data.preValidation.status == 'approved' &&
+             data.preValidation.decidedAt is timestamp &&
+             data.employeeRevalidation.confirmed == false &&
+             data.adminRevalidation.confirmed == false &&
+             data.createdAt == request.time &&
+             data.updatedAt == request.time;
+    }
+
+    function isEmployeeRevalidationUpdate() {
+      let emp = request.resource.data.employeeRevalidation;
+      return resource.data.status in ['pre_approved', 'admin_pre_revalidated'] &&
+             resource.data.preValidation.status == 'approved' &&
+             resource.data.employeeRevalidation.confirmed == false &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'employeeRevalidation',
+               'monthKey',
+               'status',
+               'updatedAt'
+             ]) &&
+             emp.confirmed == true &&
+             emp.confirmedAt is timestamp &&
+             isValidString(emp.actualDate, 10, 10) &&
+             isValidString(emp.actualStartTime, 5, 5) &&
+             isValidString(emp.actualEndTime, 5, 5) &&
+             emp.actualCrossesMidnight is bool &&
+             isValidDurationMinutes(emp.actualDurationMinutes) &&
+             isValidDurationHours(emp.actualDurationHours) &&
+             isValidString(emp.comment, 0, 350) &&
+             (
+               (resource.data.adminRevalidation.confirmed == true &&
+                request.resource.data.status == 'validated_for_octime') ||
+               (resource.data.adminRevalidation.confirmed == false &&
+                request.resource.data.status == 'employee_confirmed')
+             );
+    }
+
+    function isEmployeeEngagementSignUpdate() {
+      return resource.data.status == 'pre_approved' &&
+             resource.data.keys().hasAll(['engagement']) &&
+             resource.data.engagement is map &&
+             resource.data.engagement.status == 'pending_signature' &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'engagement',
+               'updatedAt'
+             ]) &&
+             request.resource.data.engagement.status == 'signed' &&
+             request.resource.data.engagement.deadlineAt == resource.data.engagement.deadlineAt &&
+             request.resource.data.engagement.signedAt is timestamp &&
+             request.resource.data.engagement.acceptedTerms == true &&
+             isValidString(request.resource.data.engagement.signerName, 2, 130) &&
+             isValidString(request.resource.data.engagement.signatureData, 2, 24500);
+    }
+
+    // ===============================================================
+    // Domain Validators: overtimeOffers
+    // ===============================================================
+
+    function isValidOvertimeOffer(data) {
+      return data is map &&
+             data.size() >= 17 &&
+             data.size() <= 19 &&
+             data.keys().hasAll([
+               'refCode',
+               'title',
+               'corpsMetier',
+               'service',
+               'description',
+               'date',
+               'startTime',
+               'endTime',
+               'crossesMidnight',
+               'durationMinutes',
+               'durationHours',
+               'spotsCount',
+               'filledCount',
+               'status',
+               'createdByEmail',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'refCode',
+               'title',
+               'corpsMetier',
+               'service',
+               'description',
+               'date',
+               'startTime',
+               'endTime',
+               'crossesMidnight',
+               'durationMinutes',
+               'durationHours',
+               'spotsCount',
+               'filledCount',
+               'status',
+               'createdByEmail',
+               'createdAt',
+               'updatedAt',
+               'targetCorps',
+               'archived'
+             ]) &&
+             isValidString(data.refCode, 1, 16) &&
+             isValidString(data.title, 3, 90) &&
+             data.corpsMetier in ['AS', 'IDE', 'AS_IDE', 'AES', 'AMP', 'Educateur', 'Multi', 'Tous'] &&
+             (!data.keys().hasAll(['targetCorps']) || (
+               data.targetCorps is list &&
+               data.targetCorps.size() >= 1 &&
+               data.targetCorps.size() <= 5 &&
+               data.targetCorps.hasOnly(['AS', 'IDE', 'AES', 'AMP', 'Educateur'])
+             )) &&
+             isValidString(data['service'], 0, 60) &&
+             isValidString(data.description, 0, 350) &&
+             isValidIsoDate(data.date) &&
+             isValidTimeHHMM(data.startTime) &&
+             isValidTimeHHMM(data.endTime) &&
+             data.crossesMidnight is bool &&
+             data.durationMinutes is int &&
+             data.durationMinutes >= 1 &&
+             data.durationMinutes <= 1080 &&
+             isValidDurationHours(data.durationHours) &&
+             data.spotsCount is int &&
+             data.spotsCount >= 1 &&
+             data.spotsCount <= 20 &&
+             data.filledCount is int &&
+             data.filledCount >= 0 &&
+             data.filledCount <= data.spotsCount &&
+             data.status in ['open', 'filled', 'closed'] &&
+             (!data.keys().hasAll(['archived']) || data.archived is bool) &&
+             isValidString(data.createdByEmail, 1, 120) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Domain Validators: offerApplications
+    // ===============================================================
+
+    function isValidOfferApplication(data) {
+      return hasExactKeys(data, [
+               'offerId',
+               'offerRefCode',
+               'nom',
+               'prenom',
+               'employeeKey',
+               'corpsMetier',
+               'service',
+               'comment',
+               'status',
+               'createdRequestId',
+               'decidedByEmail',
+               'decidedAt',
+               'createdAt'
+             ]) &&
+             isValidString(data.offerId, 1, 128) &&
+             data.offerId.matches('^[^/]+$') &&
+             isValidString(data.offerRefCode, 1, 16) &&
+             isValidString(data.nom, 2, 60) &&
+             isValidString(data.prenom, 2, 60) &&
+             isValidString(data.employeeKey, 3, 130) &&
+             data.corpsMetier in ['AS', 'IDE', 'AES', 'AMP', 'Educateur'] &&
+             isValidString(data['service'], 0, 60) &&
+             isValidString(data.comment, 0, 240) &&
+             data.status in ['pending', 'accepted', 'rejected'] &&
+             (
+               (data.status == 'pending' &&
+                data.createdRequestId == null &&
+                data.decidedByEmail == null &&
+                data.decidedAt == null) ||
+               (data.status == 'accepted' &&
+                isValidString(data.createdRequestId, 1, 128) &&
+                isValidString(data.decidedByEmail, 1, 120) &&
+                data.decidedAt is timestamp) ||
+               (data.status == 'rejected' &&
+                data.createdRequestId == null &&
+                isValidString(data.decidedByEmail, 1, 120) &&
+                data.decidedAt is timestamp)
+             ) &&
+             data.createdAt is timestamp;
+    }
+
+    function offerMatchesApplication(offerData, appData) {
+      return offerData.status == 'open' &&
+             offerData.refCode == appData.offerRefCode &&
+             (
+               offerData.keys().hasAll(['targetCorps'])
+                 ? (offerData.targetCorps is list && appData.corpsMetier in offerData.targetCorps)
+                 : (
+                     offerData.corpsMetier == 'Tous' ||
+                     (offerData.corpsMetier == 'AS_IDE' && appData.corpsMetier in ['AS', 'IDE']) ||
+                     offerData.corpsMetier == appData.corpsMetier
+                   )
+             );
+    }
+
+    function isTargetOfferEligibleForApplication(appData) {
+      let offerPath = /databases/$(database)/documents/overtimeOffers/$(appData.offerId);
+      return exists(offerPath) &&
+             offerMatchesApplication(get(offerPath).data, appData);
+    }
+
+    // ===============================================================
+    // Domain Validators: notifications
+    // ===============================================================
+
+    function isValidNotification(data) {
+      return hasExactKeys(data, [
+               'recipientRole',
+               'targetRequestId',
+               'targetRefCode',
+               'employeeKey',
+               'employeeDisplayName',
+               'eventType',
+               'title',
+               'message',
+               'isRead',
+               'createdAt',
+               'readAt'
+             ]) &&
+             data.recipientRole in ['admin', 'employee'] &&
+             isValidString(data.targetRequestId, 1, 128) &&
+             isValidString(data.targetRefCode, 1, 16) &&
+             isValidString(data.employeeKey, 1, 130) &&
+             isValidString(data.employeeDisplayName, 1, 130) &&
+             data.eventType in [
+               'NEW_REQUEST',
+               'REQUEST_PREAPPROVED',
+               'REQUEST_REJECTED',
+               'EMPLOYEE_CONFIRMED',
+               'ADMIN_REVALIDATED',
+               'NEW_OFFER_PUBLISHED',
+               'NEW_CANDIDACY',
+               'CANDIDACY_ACCEPTED',
+               'CANDIDACY_REJECTED',
+               'ENGAGEMENT_SIGNED',
+               'ENGAGEMENT_EXPIRED',
+               'NO_SHOW_REPORTED'
+             ] &&
+             isValidString(data.title, 1, 160) &&
+             isValidString(data.message, 1, 400) &&
+             data.isRead is bool &&
+             data.createdAt is timestamp &&
+             (
+               (data.isRead == false && data.readAt == null) ||
+               (data.isRead == true && data.readAt is timestamp)
+             );
+    }
+
+    // ===============================================================
+    // Domain Validators: settings
+    // ===============================================================
+
+    function isValidOfferRulesSettings(data) {
+      return hasExactKeys(data, [
+               'maxSlotsPerMonth',
+               'weeklyMaxTotalHours',
+               'monthlyMaxOvertimeHours',
+               'engagementDeadlineHours',
+               'maxNoShowsBeforeBlock',
+               'emailWebhookUrl',
+               'updatedByEmail',
+               'updatedAt'
+             ]) &&
+             data.maxSlotsPerMonth is int &&
+             data.maxSlotsPerMonth >= 1 &&
+             data.maxSlotsPerMonth <= 31 &&
+             data.weeklyMaxTotalHours is number &&
+             data.weeklyMaxTotalHours >= 20 &&
+             data.weeklyMaxTotalHours <= 80 &&
+             data.monthlyMaxOvertimeHours is number &&
+             data.monthlyMaxOvertimeHours >= 0 &&
+             data.monthlyMaxOvertimeHours <= 200 &&
+             data.engagementDeadlineHours is number &&
+             data.engagementDeadlineHours >= 0.5 &&
+             data.engagementDeadlineHours <= 48 &&
+             data.maxNoShowsBeforeBlock is int &&
+             data.maxNoShowsBeforeBlock >= 1 &&
+             data.maxNoShowsBeforeBlock <= 20 &&
+             isValidString(data.emailWebhookUrl, 0, 500) &&
+             isValidString(data.updatedByEmail, 1, 120) &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Domain Validators: planningConfig
+    // ===============================================================
+
+    function isValidPlanningConfig(data) {
+      return hasExactKeys(data, [
+               'anchorMondayIso',
+               'shifts',
+               'rotations',
+               'updatedByEmail',
+               'updatedAt'
+             ]) &&
+             isValidIsoDate(data.anchorMondayIso) &&
+             data.shifts is map &&
+             data.shifts.size() <= 50 &&
+             data.rotations is list &&
+             data.rotations.size() <= 100 &&
+             isValidString(data.updatedByEmail, 1, 120) &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Domain Validators: staffDirectory
+    // ===============================================================
+
+    function isValidStaffMember(data) {
+      return hasExactKeys(data, [
+               'employeeKey',
+               'nom',
+               'prenom',
+               'email',
+               'corpsMetier',
+               'fonctionRaw',
+               'service',
+               'rotationLineId',
+               'pauseGroup',
+               'active',
+               'note',
+               'createdAt',
+               'updatedAt',
+               'updatedByEmail'
+             ]) &&
+             isValidString(data.employeeKey, 3, 130) &&
+             isValidString(data.nom, 2, 80) &&
+             isValidString(data.prenom, 2, 80) &&
+             isValidString(data.email, 0, 160) &&
+             data.corpsMetier in ['AS', 'IDE', 'AES', 'AMP', 'Educateur', 'Autre'] &&
+             isValidString(data.fonctionRaw, 0, 120) &&
+             isValidString(data['service'], 0, 80) &&
+             (data.rotationLineId == null || isValidString(data.rotationLineId, 1, 60)) &&
+             (data.pauseGroup == null || data.pauseGroup in ['A', 'B']) &&
+             data.active is bool &&
+             isValidString(data.note, 0, 500) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             isValidString(data.updatedByEmail, 1, 120);
+    }
+
+    // ===============================================================
+    // Domain Validators: mail
+    // ===============================================================
+
+    function isValidMailDoc(data) {
+      return hasExactKeys(data, [
+               'to',
+               'message',
+               'eventType',
+               'targetRefCode',
+               'deliveryState',
+               'createdAt'
+             ]) &&
+             data.to is list &&
+             data.to.size() >= 1 &&
+             data.to.size() <= 50 &&
+             isValidString(data.to[0], 3, 160) &&
+             hasExactKeys(data.message, ['subject', 'text', 'html']) &&
+             isValidString(data.message.subject, 1, 220) &&
+             isValidString(data.message.text, 0, 8000) &&
+             isValidString(data.message.html, 0, 16000) &&
+             isValidString(data.eventType, 1, 60) &&
+             isValidString(data.targetRefCode, 1, 40) &&
+             data.deliveryState in ['QUEUED', 'SENT_WEBHOOK', 'SUCCESS', 'ERROR'] &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Public read, employee post-shift revalidation, and engagement signature
+    // are explicitly required because employees interact without signing in.
+    // Direct employee request/declaration creation is disabled: overtime dossiers
+    // are created exclusively by Admin when accepting an offer application.
+    match /overtimeRequests/{requestId} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+                       isValidOvertimeRequest(request.resource.data) &&
+                       isInitialOfferAcceptedOvertimeRequest(request.resource.data);
+
+      allow update: if isValidOvertimeRequest(request.resource.data) &&
+                       request.resource.data.updatedAt == request.time &&
+                       areImmutableFieldsUnchanged(['createdAt', 'refCode', 'corpsMetier', 'origin', 'offerId']) &&
+                       (!request.resource.data.keys().hasAll(['archive']) ||
+                        request.resource.data.archive == null ||
+                        !request.resource.data.archive.archived ||
+                        request.resource.data.status == 'validated_for_octime') &&
+                       (
+                         isAdmin() ||
+                         isEmployeeRevalidationUpdate() ||
+                         isEmployeeEngagementSignUpdate()
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // Public read allows loginless AS/IDE collaborators to browse published
+    // overtime offers; only Admin may publish, update, or delete offers.
+    match /overtimeOffers/{offerId} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+                       isValidOvertimeOffer(request.resource.data) &&
+                       request.resource.data.status == 'open' &&
+                       request.resource.data.filledCount == 0 &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+                       isValidOvertimeOffer(request.resource.data) &&
+                       request.resource.data.updatedAt == request.time &&
+                       areImmutableFieldsUnchanged(['createdAt', 'refCode', 'createdByEmail']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Loginless collaborators may browse application counts/statuses and apply
+    // to open matching offers; only Admin may accept, reject, or delete applications.
+    match /offerApplications/{applicationId} {
+      allow read: if true;
+
+      allow create: if isValidOfferApplication(request.resource.data) &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.createdAt == request.time &&
+                       isTargetOfferEligibleForApplication(request.resource.data);
+
+      allow update: if isAdmin() &&
+                       isValidOfferApplication(request.resource.data) &&
+                       resource.data.status == 'pending' &&
+                       request.resource.data.status in ['accepted', 'rejected'] &&
+                       request.resource.data.decidedAt == request.time &&
+                       areImmutableFieldsUnchanged([
+                         'offerId',
+                         'offerRefCode',
+                         'nom',
+                         'prenom',
+                         'employeeKey',
+                         'corpsMetier',
+                         'service',
+                         'comment',
+                         'createdAt'
+                       ]);
+
+      allow delete: if isAdmin();
+    }
+
+    // Employees may only read employee-facing notifications and create
+    // admin-targeted operational alerts; Admin inbox is strictly Admin-only.
+    match /notifications/{notificationId} {
+      allow read: if isAdmin() || resource.data.recipientRole == 'employee';
+
+      allow create: if isValidNotification(request.resource.data) &&
+                       request.resource.data.isRead == false &&
+                       request.resource.data.readAt == null &&
+                       request.resource.data.createdAt == request.time &&
+                       (
+                         (request.resource.data.recipientRole == 'admin' &&
+                          request.resource.data.eventType in [
+                            'EMPLOYEE_CONFIRMED',
+                            'NEW_CANDIDACY',
+                            'ENGAGEMENT_SIGNED'
+                          ]) ||
+                         (isAdmin() &&
+                          request.resource.data.recipientRole == 'employee' &&
+                          request.resource.data.eventType in [
+                            'REQUEST_PREAPPROVED',
+                            'REQUEST_REJECTED',
+                            'ADMIN_REVALIDATED',
+                            'NEW_OFFER_PUBLISHED',
+                            'CANDIDACY_ACCEPTED',
+                            'CANDIDACY_REJECTED',
+                            'ENGAGEMENT_EXPIRED',
+                            'NO_SHOW_REPORTED'
+                          ])
+                       );
+
+      allow update: if isValidNotification(request.resource.data) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt']) &&
+                       resource.data.isRead == false &&
+                       request.resource.data.isRead == true &&
+                       request.resource.data.readAt == request.time &&
+                       (isAdmin() || resource.data.recipientRole == 'employee');
+
+      allow delete: if isAdmin() || resource.data.recipientRole == 'employee';
+    }
+
+    // Public read allows loginless employees to read the active rules and limits;
+    // only Admin may create or update /settings/offerRules.
+    match /settings/{settingId} {
+      allow read: if true;
+
+      allow create, update: if isAdmin() &&
+                               settingId == 'offerRules' &&
+                               isValidOfferRulesSettings(request.resource.data) &&
+                               request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Public read allows loginless employees to check rotation schedules;
+    // only Admin may create or update /planningConfig/rotation2027.
+    match /planningConfig/{docId} {
+      allow read: if true;
+
+      allow create, update: if isAdmin() &&
+                               docId == 'rotation2027' &&
+                               isValidPlanningConfig(request.resource.data) &&
+                               request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Public read allows loginless employees to look up their rotation and
+    // email status locally; only Admin may create, update, or delete staff records.
+    match /staffDirectory/{staffId} {
+      allow read: if true;
+
+      allow create, update: if isAdmin() &&
+                               isValidStaffMember(request.resource.data) &&
+                               request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // Outbound email queue: Admin-only read/delete; employees may only enqueue
+    // ENGAGEMENT_SIGNED emails and transition QUEUED -> SENT_WEBHOOK on relay.
+    match /mail/{mailId} {
+      allow read: if isAdmin();
+
+      allow create: if isValidMailDoc(request.resource.data) &&
+                       request.resource.data.deliveryState == 'QUEUED' &&
+                       request.resource.data.createdAt == request.time &&
+                       (isAdmin() || request.resource.data.eventType == 'ENGAGEMENT_SIGNED');
+
+      allow update: if isValidMailDoc(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']) &&
+                       (
+                         isAdmin() ||
+                         (
+                           resource.data.deliveryState == 'QUEUED' &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveryState']) &&
+                           request.resource.data.deliveryState == 'SENT_WEBHOOK'
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // Default deny catch-all for any unlisted collections or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
